@@ -1,3 +1,5 @@
+https://www.infraexpert.com/study/tcpip4.html
+
 | タイプ | コード | 内容 | 意味 | 種類 |
 |--------|--------|------|------|------|
 | 0 (Echo Reply) | 0 | Echo Reply | エコー応答 | Query |
