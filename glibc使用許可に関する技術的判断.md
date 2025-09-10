@@ -25,7 +25,7 @@ Raw ICMPソケットの実装には以下のPOSIX機能が不可欠：
 
 ### 3. 他学生の実装状況確認
 
-Discord上の技術討議より：
+Slack上の技術討議より：
 
 - **hulefevr**: "glibcは基本的にlibc + システムコール。シグナル処理（sigaction）でPOSIX機能を使用"
 - **vicgarci**: Raw socket + setsockopt()でTTL制御を実装
@@ -68,7 +68,7 @@ libc6-dev:arm64: /usr/include/netinet/ip_icmp.h
 
 - [POSIX.1-2017: netinet/in.h](https://pubs.opengroup.org/onlinepubs/9699919799/basedefs/netinet_in.h.html)
 - [glibc Documentation](https://www.gnu.org/software/libc/manual/)
-- Slack技術討議ログ (2023年8月25日-30日)
+- [Slackログ](https://42born2code.slack.com/archives/C01HH8S372T/p1756479690708949) (2023年8月25日-30日)
 
 ---
 
