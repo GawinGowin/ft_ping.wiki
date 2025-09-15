@@ -34,7 +34,7 @@
 
 ## 実装すべき機能
 
-### 1. ICMPパケット受信機能の強化
+### 1. ICMPパケット受信機能の強化（msghdr構造体使用）
 
 #### 現在の`receive_replies_usecase`関数
 ```c
@@ -49,11 +49,13 @@ int receive_replies_usecase(
 }
 ```
 
-#### 改善が必要な点
-1. **msghdr構造体の適切な設定**
-2. **受信時刻の記録**
-3. **パケット内容の検証**
-4. **エラーハンドリング**
+#### 改善方針：msghdr構造体の導入
+ADR-001に基づき、ping応答解析にmsghdr構造体を導入し、必要な情報を取得する：
+
+1. **msghdr構造体による詳細情報取得**
+2. **受信時刻の正確な記録**
+3. **送信元IP・TTL値の取得**
+4. **補助データ（ancillary data）の活用**
 
 ### 2. ICMPパケット解析機能
 
@@ -117,6 +119,12 @@ IPヘッダーからTTL値を抽出するか、recvmsgの補助データから�
 
 ## 実装詳細
 
+### 設計方針
+**ADR-001の決定事項**に従い、以下の方針で実装する：
+- **受信処理のみ**msghdr構造体を導入
+- **既存の独自ICMP構造体**（`t_icmp`）は維持
+- **送信処理**は現状のまま維持（将来のISSUE-001で対応）
+
 ### 1. msghdr構造体の設定
 
 ```c
@@ -126,11 +134,11 @@ struct sockaddr_in from_addr;
 char control_buf[256];
 
 memset(&msg, 0, sizeof(msg));
-msg.msg_name = &from_addr;
+msg.msg_name = &from_addr;           // 送信元IP取得用
 msg.msg_namelen = sizeof(from_addr);
 msg.msg_iov = &iov;
 msg.msg_iovlen = 1;
-msg.msg_control = control_buf;
+msg.msg_control = control_buf;       // TTL、タイムスタンプ取得用
 msg.msg_controllen = sizeof(control_buf);
 
 iov.iov_base = packet_buffer;
@@ -207,8 +215,26 @@ round-trip min/avg/max = 3.920/4.047/4.170 ms
 
 ## 実装の優先順位
 
-1. **高優先度**: 基本的な受信・解析・表示機能
+1. **高優先度**: 基本的な受信・解析・表示機能（msghdr構造体使用）
 2. **中優先度**: TTL値の表示、統計情報の表示
 3. **低優先度**: 重複検出、詳細なエラーハンドリング
 
-この計画に従って段階的に実装することで、確実に動作するping応答表示機能を実現します。
+## 将来の改善計画
+
+この実装は段階的改善の第一歩として位置付けられます：
+
+### 現在のPhase: ping応答表示機能
+- msghdr構造体による受信処理の実装
+- 基本的な出力表示機能
+
+### 将来のPhase（詳細は[将来の改善課題.md](./将来の改善課題.md)参照）
+- **ISSUE-001**: パケット管理の統一化（送信処理もmsghdr構造体に）
+- **ISSUE-002**: ICMP構造体の標準化検討
+- **ISSUE-003**: エラーハンドリングの強化
+
+## 関連ドキュメント
+
+- [アーキテクチャ意思決定記録.md](./アーキテクチャ意思決定記録.md) - 設計判断の根拠
+- [将来の改善課題.md](./将来の改善課題.md) - 長期的な改善計画
+
+この計画に従って段階的に実装することで、確実に動作するping応答表示機能を実現し、将来的な拡張への基盤を構築します。
