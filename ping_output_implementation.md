@@ -31,6 +31,12 @@ ping応答メッセージは以下の順序で構築されます：
 print_timestamp(rts);
 ```
 
+**表示条件**: `-D`オプションが指定されている場合のみ表示されます。
+- **オプション**: `-D` (print timestamps)
+- **実装**: `ping_common.c:295-303`の`print_timestamp`関数
+- **フォーマット**: `[秒.マイクロ秒] ` (例: `[1609459200.123456] `)
+- **制御フラグ**: `rts->opt_ptimeofday`が1の場合に有効
+
 #### 2.2 バイト数とホスト名
 **場所**: `ping_common.c:835`
 ```c
@@ -62,6 +68,16 @@ printf(_(" icmp_seq=%u"), ntohs(icmph->icmp6_seq));
 if (rts->opt_verbose && rts->ident != -1)
     printf(_(" ident=%d"), ntohs(rts->ident));
 ```
+
+**表示条件**: 以下の2つの条件が両方満たされた場合のみ表示されます。
+- **条件1**: `-v`オプション（詳細モード）が指定されている (`rts->opt_verbose == 1`)
+- **条件2**: 識別子が設定されている (`rts->ident != -1`)
+
+**識別子の設定方法**:
+- **自動設定**: RAWソケット使用時は`getpid() & 0xFFFF`で自動設定 (`ping_common.c:560-561`)
+- **手動設定**: `-e <identifier>`オプションで明示的に指定 (`ping.c:407-409`)
+- **初期値**: `-1` (未設定状態) (`ping.c:343`)
+- **フォーマット**: ` ident=識別子` (例: ` ident=12345`)
 
 #### 2.5 TTL値
 **場所**: `ping_common.c:843-844`
