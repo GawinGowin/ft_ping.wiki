@@ -1,0 +1,173 @@
+# Ping出力メッセージの実装詳細
+
+このドキュメントは、iputils pingプログラムにおける`64 bytes from localhost (::1): icmp_seq=1 ttl=64 time=0.052 ms`のような出力メッセージの実装について説明します。
+
+## 概要
+
+ping応答の出力は主に`ping/ping_common.c`の`gather_statistics`関数によって生成されます。この関数は、受信したICMPパケットを処理し、統計情報を更新し、ユーザー向けの出力を生成します。
+
+## 実装構造
+
+### 1. メイン処理関数
+
+**ファイル**: `ping/ping_common.c:747`
+**関数**: `gather_statistics`
+
+```c
+int gather_statistics(struct ping_rts *rts, uint8_t *icmph, int icmplen,
+                     int cc, uint16_t seq, int hops,
+                     int csfailed, struct timeval *tv, char *from,
+                     void (*pr_reply)(uint8_t *icmph, int cc), int multicast,
+                     int wrong_source)
+```
+
+### 2. 出力フォーマットの構成要素
+
+ping応答メッセージは以下の順序で構築されます：
+
+#### 2.1 タイムスタンプ（オプション）
+**場所**: `ping_common.c:834`
+```c
+print_timestamp(rts);
+```
+
+#### 2.2 バイト数とホスト名
+**場所**: `ping_common.c:835`
+```c
+printf(_("%d bytes from %s:"), cc, from);
+```
+- `cc`: 受信したパケットのサイズ（バイト）
+- `from`: 送信元ホスト名またはIPアドレス
+
+#### 2.3 ICMPシーケンス番号
+**場所**: `ping_common.c:837-838` → `ping.c:1630` (IPv4) / `ping6_common.c:677` (IPv6)
+```c
+if (pr_reply)
+    pr_reply(icmph, cc);
+```
+
+IPv4の場合（`ping.c:1630`）:
+```c
+printf(_(" icmp_seq=%u"), ntohs(icp->un.echo.sequence));
+```
+
+IPv6の場合（`ping6_common.c:677`）:
+```c
+printf(_(" icmp_seq=%u"), ntohs(icmph->icmp6_seq));
+```
+
+#### 2.4 識別子（詳細モード）
+**場所**: `ping_common.c:840-841`
+```c
+if (rts->opt_verbose && rts->ident != -1)
+    printf(_(" ident=%d"), ntohs(rts->ident));
+```
+
+#### 2.5 TTL値
+**場所**: `ping_common.c:843-844`
+```c
+if (hops >= 0)
+    printf(_(" ttl=%d"), hops);
+```
+
+#### 2.6 応答時間
+**場所**: `ping_common.c:850-877`
+
+時間表示の精度は応答時間によって動的に調整されます：
+
+```c
+if (rts->timing) {
+    char *fmt;
+    char fmt2[30];
+    long int num, dec = 0;
+
+    if (rts->opt_rtt_precision) {
+        // 高精度モード: 常に3桁小数点
+        fmt = "%ld.%03ld";
+        num = triptime / 1000;
+        dec = triptime % 1000;
+    } else if (triptime >= 100000 - 50) {
+        // 100ms以上: 整数表示
+        fmt = "%ld";
+        num = (triptime + 500) / 1000;
+    } else if (triptime >= 10000 - 5) {
+        // 10-100ms: 1桁小数点
+        fmt = "%ld.%01ld";
+        num = (triptime + 50) / 1000;
+        dec = ((triptime + 50) % 1000) / 100;
+    } else if (triptime >= 1000) {
+        // 1-10ms: 2桁小数点
+        fmt = "%ld.%02ld";
+        num = (triptime + 5) / 1000;
+        dec = ((triptime + 5) % 1000) / 10;
+    } else {
+        // 1ms未満: 3桁小数点
+        fmt = "%ld.%03ld";
+        num = triptime / 1000;
+        dec = triptime % 1000;
+    }
+    snprintf(fmt2, sizeof(fmt2), _(" time=%s ms"), fmt);
+    printf(fmt2, num, dec);
+}
+```
+
+#### 2.7 エラーフラグ
+**場所**: `ping_common.c:879-884`
+
+```c
+if (dupflag && (!multicast || rts->opt_verbose))
+    printf(_(" (DUP!)"));
+if (csfailed)
+    printf(_(" (BAD CHECKSUM!)"));
+if (wrong_source)
+    printf(_(" (DIFFERENT ADDRESS!)"));
+```
+
+## RTT（Round Trip Time）計算
+
+### 時間計算の処理フロー
+
+1. **受信時刻取得**: 受信したパケットから送信時のタイムスタンプを取得
+2. **時間差計算**: `tvsub(tv, &tmp_tv)` で現在時刻から送信時刻を引く
+3. **妥当性チェック**: 異常な時間値の検出と修正
+4. **マイクロ秒単位変換**: `triptime = tv->tv_sec * 1000000 + tv->tv_usec`
+5. **統計更新**: min/max/avg/rttの更新
+
+### 精度調整ロジック
+
+時間表示は応答時間の大きさに応じて自動的に精度が調整されます：
+
+- **100ms以上**: 整数表示（例: `123 ms`）
+- **10-100ms**: 1桁小数点（例: `12.3 ms`）
+- **1-10ms**: 2桁小数点（例: `1.23 ms`）
+- **1ms未満**: 3桁小数点（例: `0.123 ms`）
+
+## 特別なモード
+
+### フラッドモード (`-f`オプション)
+**場所**: `ping_common.c:825-829`
+```c
+if (rts->opt_flood) {
+    if (!csfailed)
+        write_stdout("\b \b", 3);  // バックスペース + スペース + バックスペース
+    else
+        write_stdout("\bC", 2);    // バックスペース + 'C'（チェックサム エラー）
+}
+```
+
+### 静粛モード (`-q`オプション)
+**場所**: `ping_common.c:822-823`
+```c
+if (rts->opt_quiet)
+    return 1;  // 通常の出力をスキップ
+```
+
+## データ検証
+
+**場所**: `ping_common.c:886-901`
+
+受信パケットのデータ部分を送信時のデータと比較し、不一致があれば詳細な情報を出力します。
+
+## まとめ
+
+ping出力は単一の関数で統合的に処理されており、多様なオプションと状況に応じて適切なフォーマットで情報を表示します。時間表示の動的精度調整や、エラー検出機能など、実用的な実装が行われています。
