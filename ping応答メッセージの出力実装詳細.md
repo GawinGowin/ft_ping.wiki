@@ -1,6 +1,10 @@
 # Ping出力メッセージの実装詳細
 
-このドキュメントは、iputils pingプログラムにおける`64 bytes from localhost (::1): icmp_seq=1 ttl=64 time=0.052 ms`のような出力メッセージの実装について説明します。
+このドキュメントは、iputils pingプログラムにおける
+```
+64 bytes from localhost (::1): icmp_seq=1 ttl=64 time=0.052 ms
+```
+のような出力メッセージの実装について説明します。
 
 ## 概要
 
