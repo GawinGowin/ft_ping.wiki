@@ -215,6 +215,142 @@ if (rts->opt_quiet)
 
 受信パケットのデータ部分を送信時のデータと比較し、不一致があれば詳細な情報を出力します。
 
+## Reply送信元検証ロジック
+
+### 概要
+
+iputils/pingでは、受信したICMP echo replyが期待する送信元から返答されたものかを判断するため、2段階の検証を行います。
+
+### 1. ICMP ID検証: `is_ours()` 関数
+
+**ファイル**: `ping/ping_common.c:1016-1019`
+
+```c
+inline int is_ours(struct ping_rts *rts, socket_st *sock, uint16_t id)
+{
+    return sock->socktype == SOCK_DGRAM || id == rts->ident;
+}
+```
+
+**目的**: 受信したICMPパケットがこのpingプロセス宛てかを判定
+
+**動作**:
+- **DGRAMソケット**: カーネルがフィルタリングするため常に`true`を返す
+- **RAWソケット**: ICMP echo IDがプロセスID (`rts->ident`) と一致するか確認
+
+### 2. 送信元アドレス検証: `ping4_parse_reply()`
+
+**ファイル**: `ping/ping.c:1686-1692`
+
+```c
+if (icp->type == ICMP_ECHOREPLY) {
+    // ステップ1: ICMP IDが自プロセスのものか確認
+    if (!is_ours(rts, sock, icp->un.echo.id))
+        return 1;  // 自分宛てではない
+
+    // ステップ2: 送信元アドレスが送信先と一致するか確認
+    if (!rts->broadcast_pings && !rts->multicast &&
+        from->sin_addr.s_addr != rts->whereto.sin_addr.s_addr)
+        wrong_source = 1;  // 送信元が期待するアドレスと異なる
+
+    if (gather_statistics(rts, (uint8_t *)icp, sizeof(*icp), cc,
+                          ntohs(icp->un.echo.sequence),
+                          reply_ttl, csfailed, tv, pr_addr(rts, from, sizeof *from),
+                          pr_echo_reply, rts->multicast, wrong_source)) {
+        fflush(stdout);
+        return 0;
+    }
+}
+```
+
+### 検証手順の詳細
+
+#### ステップ1: ID検証
+- `is_ours()`を使用してICMP echo IDを検証
+- 一致しない場合は`return 1`で処理を中断（パケットを無視）
+
+#### ステップ2: 送信元アドレス検証
+- **検証条件**: ブロードキャストおよびマルチキャストではない場合のみ
+- **比較対象**:
+  - `from->sin_addr.s_addr`: 受信パケットの送信元アドレス
+  - `rts->whereto.sin_addr.s_addr`: 送信時の宛先アドレス
+- **結果**: 一致しない場合は`wrong_source = 1`を設定
+
+#### wrong_sourceフラグの使用
+
+**ファイル**: `ping/ping_common.c:883-884`
+
+```c
+if (wrong_source)
+    printf(_(" (DIFFERENT ADDRESS!)"));
+```
+
+- `wrong_source`フラグが立っている場合、出力メッセージに`(DIFFERENT ADDRESS!)`が追加される
+- パケット自体は処理されるが、ユーザーに警告を表示
+
+### IPv6の場合の検証
+
+**ファイル**: `ping/ping6_common.c:860-866`
+
+```c
+if (icmph->icmp6_type == ICMP6_ECHO_REPLY) {
+    if (!is_ours(rts, sock, icmph->icmp6_id))
+        return 1;
+
+    if (!rts->multicast && !rts->subnet_router_anycast &&
+        memcmp(&from->sin6_addr.s6_addr, &rts->whereto6.sin6_addr.s6_addr, 16))
+        wrong_source = 1;  // IPv6では16バイトのmemcmp
+    /* ... */
+}
+```
+
+- IPv6では128ビット（16バイト）のアドレスを`memcmp()`で比較
+
+### エラーパケットの検証
+
+**ファイル**: `ping/ping.c:1720-1723`
+
+ICMP error messages（DEST_UNREACH、TIME_EXCEEDEDなど）の場合:
+
+```c
+if (icp1->type != ICMP_ECHO ||
+    iph->daddr != rts->whereto.sin_addr.s_addr ||  // 埋め込まれたIPヘッダの宛先確認
+    !is_ours(rts, sock, icp1->un.echo.id))
+    return 1;
+```
+
+- エラーパケットに含まれる元のIPヘッダの宛先アドレスも検証
+
+### 主要データ構造
+
+**ファイル**: `ping/ping.h:156-215`
+
+```c
+struct ping_rts {
+    int ident;                      // プロセスIDでパケット識別
+    struct sockaddr_in whereto;     // ping送信先（IPv4）
+    struct sockaddr_in6 whereto6;   // ping送信先（IPv6）
+    int broadcast_pings;            // ブロードキャストフラグ
+    int multicast;                  // マルチキャストフラグ
+    /* ... */
+};
+```
+
+### ft_pingでの実装ポイント
+
+1. **受信時**: `recvmsg()`の`msg.msg_name`に送信元アドレスが格納される
+2. **比較**: `from->sin_addr.s_addr`と`master->whereto.sin_addr.s_addr`を比較
+3. **処理**: 一致しない場合は警告を表示するか、パケットを無視
+
+```c
+struct sockaddr_in *from = (struct sockaddr_in *)msg.msg_name;
+
+if (from->sin_addr.s_addr != master->whereto.sin_addr.s_addr) {
+    // 期待と異なる送信元
+    printf(" (DIFFERENT ADDRESS!)");
+}
+```
+
 ## まとめ
 
 ping出力は単一の関数で統合的に処理されており、多様なオプションと状況に応じて適切なフォーマットで情報を表示します。時間表示の動的精度調整や、エラー検出機能など、実用的な実装が行われています。
